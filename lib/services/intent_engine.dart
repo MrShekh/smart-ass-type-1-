@@ -1,22 +1,180 @@
-
 import '../models/intent_model.dart';
 import '../providers/todo_provider.dart';
 import '../providers/timetable_provider.dart';
-import 'package:flutter/material.dart'; // For TimeOfDay
+import '../core/native/android_control_service.dart';
+import '../core/native/contact_service.dart';
+import 'package:flutter/material.dart';
 
 class IntentEngine {
   final TodoProvider todoProvider;
   final TimetableProvider timetableProvider;
+  final AndroidControlService androidControl;
+  final ContactService contactService = ContactService(); // Internal instance
 
-  IntentEngine(this.todoProvider, this.timetableProvider);
+  IntentEngine(this.todoProvider, this.timetableProvider, this.androidControl);
+
+  final Map<String, String> _appMap = {
+    'youtube': 'com.google.android.youtube',
+    'spotify': 'com.spotify.music',
+    'whatsapp': 'com.whatsapp',
+    'whatsapp business': 'com.whatsapp.w4b',
+    'business whatsapp': 'com.whatsapp.w4b',
+    'instagram': 'com.instagram.android',
+    'chrome': 'com.android.chrome',
+    'calendar': 'com.google.android.calendar',
+    'maps': 'com.google.android.apps.maps',
+    'gmail': 'com.google.android.gm',
+    'flipkart': 'com.flipkart.android',
+    'amazon': 'in.amazon.mShop.android.shopping',
+    'linkedin': 'com.linkedin.android',
+    'twitter': 'com.twitter.android',
+    'x': 'com.twitter.android',
+    'facebook': 'com.facebook.katana',
+    'snapchat': 'com.snapchat.android',
+    'telegram': 'org.telegram.messenger',
+    'phonepe': 'com.phonepe.app',
+    'paytm': 'net.one97.paytm',
+    'gpay': 'com.google.android.apps.nbu.paisa.user',
+    'google': 'com.google.android.googlequicksearchbox',
+    'photos': 'com.google.android.apps.photos',
+    'camera': 'com.android.camera',
+  };
 
   /// Parses input, executes action, and returns a human-readable response.
-  IntentResult process(String input) {
+  Future<IntentResult> process(String input) async {
     if (input.isEmpty) {
       return IntentResult(intent: IntentType.unknown, confidence: 0.0);
     }
 
     final text = input.toLowerCase().trim();
+
+    // --- 0. ANDROID CONTROLS ---
+
+    // Open App
+    if (text.startsWith("open ")) {
+      final appName = text.substring(5).trim();
+      final packageName = _appMap[appName] ?? _appMap.values.firstWhere((e) => e.contains(appName), orElse: () => "");
+      
+      if (packageName.isNotEmpty) {
+        bool success = await androidControl.openApp(packageName);
+        if (success) {
+          return IntentResult(
+            intent: IntentType.openApp,
+            parameters: {'app': appName, 'response': "Opening $appName..."}
+          );
+        } else {
+           return IntentResult(
+            intent: IntentType.openApp,
+            parameters: {'response': "I failed to open $appName. It might not be installed or I don't have permission."}
+          );
+        }
+      } else {
+        // Try searching web if app not found? Or just generic open attempt?
+        // For now, fail gracefully
+         return IntentResult(
+          intent: IntentType.openApp,
+          parameters: {'response': "I don't know the package name for '$appName' yet."}
+        );
+      }
+    }
+
+    // Search in App
+    // "search [query] in/on [app]"
+    if (text.startsWith("search ")) {
+       // regex parse
+       final regex = RegExp(r"search (.+) (?:in|on) (.+)");
+       final match = regex.firstMatch(text);
+       if (match != null) {
+          final query = match.group(1)!.trim();
+          final appName = match.group(2)!.trim();
+          final packageName = _appMap[appName];
+
+          if (packageName != null) {
+             await androidControl.searchInApp(packageName, query);
+             return IntentResult(
+               intent: IntentType.searchApp,
+               parameters: {'app': appName, 'query': query, 'response': "Searching for '$query' on $appName."}
+             );
+          }
+       }
+    }
+
+    // Call Phone
+    if (text.startsWith("call ")) {
+       final contactQuery = text.substring(5).trim();
+       String? number;
+
+       if (RegExp(r'^[0-9]+$').hasMatch(contactQuery)) {
+          number = contactQuery;
+       } else {
+          // Lookup
+          number = await contactService.getPhoneNumber(contactQuery);
+       }
+
+       if (number != null) {
+          await androidControl.callPhone(number);
+          return IntentResult(
+            intent: IntentType.callPhone,
+            parameters: {'number': number, 'response': "Calling $contactQuery..."}
+          );
+       } else {
+           return IntentResult(
+            intent: IntentType.callPhone,
+            parameters: {'response': "Could not find a number for '$contactQuery'."}
+          );
+       }
+    }
+
+    // Send WhatsApp Message
+    // Patterns:
+    // 1. "whatsapp [number/name] [message]"
+    // 2. "message [number/name] [message]"
+    if (text.startsWith("whatsapp ") || text.startsWith("message ")) {
+       String body = text.replaceFirst(RegExp(r'^(whatsapp|message)\s+'), '');
+       // Body is now "9876543210 hello" or "kavu hello" or just "kavu"
+       
+       String target = "";
+       String message = "";
+       
+       // Split by first space to separate target from message
+       final parts = body.split(' ');
+       target = parts[0]; // number or name
+       
+       if (parts.length > 1) {
+         message = parts.sublist(1).join(' ');
+       }
+       
+       // Resolve target to number
+       String? number;
+       if (RegExp(r'^[0-9+]+$').hasMatch(target)) {
+          number = target;
+       } else {
+          // Lookup name
+          number = await contactService.getPhoneNumber(target);
+       }
+
+       if (number != null) {
+          bool isBusiness = text.contains("business");
+          await androidControl.openWhatsApp(number, message: message, business: isBusiness);
+          if (message.isNotEmpty) {
+             return IntentResult(
+              intent: IntentType.sendMessage,
+              parameters: {'number': number, 'message': message, 'response': "Opening ${isBusiness ? 'WhatsApp Business' : 'WhatsApp'} chat with $target..."}
+            );
+          } else {
+             return IntentResult(
+              intent: IntentType.sendMessage,
+              parameters: {'number': number, 'response': "Opening ${isBusiness ? 'WhatsApp Business' : 'WhatsApp'} chat with $target..."}
+            );
+          }
+       } else {
+           return IntentResult(
+            intent: IntentType.sendMessage,
+            parameters: {'response': "Could not find contact '$target' for WhatsApp."}
+          );
+       }
+    }
+
 
     // --- 1. NEXT_LECTURE ---
     if (_containsAny(text, [
@@ -51,20 +209,8 @@ class IntentEngine {
     ])) {
       // Basic check: is there a lecture happening RIGHT NOW?
       final now = TimeOfDay.now();
-      final currentLecture = timetableProvider.lectures.firstWhere(
-        (l) {
-          if (l.dayOfWeek != DateTime.now().weekday) return false;
-          final start = l.startTime.hour * 60 + l.startTime.minute;
-          final end = l.endTime.hour * 60 + l.endTime.minute;
-          final curr = now.hour * 60 + now.minute;
-          return curr >= start && curr < end;
-        },
-        orElse: () => throw "No lecture", // A bit hacky effectively checks for existence
-      );
       
-      // Since firstWhere throws if not found, let's do it safely
       try {
-         // Re-find safely
          final lecture = timetableProvider.lectures.firstWhere((l) {
             if (l.dayOfWeek != DateTime.now().weekday) return false;
             final start = l.startTime.hour * 60 + l.startTime.minute;
@@ -135,7 +281,6 @@ class IntentEngine {
       "checked off"
     ])) {
       // Logic: Mark the FIRST incomplete task as done
-      final firstTask = todoProvider.todos.firstWhere((t) => !t.isCompleted, orElse: () => throw "No tasks");
       try {
         final task = todoProvider.todos.firstWhere((t) => !t.isCompleted);
         todoProvider.toggleTodo(task.id);
@@ -166,6 +311,6 @@ class IntentEngine {
     return false;
   }
   
-  // Keep old parse for backwards compatibility or tests, but map it to process
-  IntentResult parse(String input) => process(input);
+  // Backwards compatibility wrapper
+  Future<IntentResult> parse(String input) => process(input);
 }

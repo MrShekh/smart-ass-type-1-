@@ -6,6 +6,7 @@ import 'package:flutter_tts/flutter_tts.dart'; // Import TTS
 import '../services/intent_engine.dart';
 import '../providers/todo_provider.dart';
 import '../providers/timetable_provider.dart';
+import '../core/native/android_control_service.dart';
 
 class AssistantDebugScreen extends StatefulWidget {
   const AssistantDebugScreen({super.key});
@@ -29,7 +30,7 @@ class _AssistantDebugScreenState extends State<AssistantDebugScreen> {
     super.initState();
     _speech = stt.SpeechToText();
     _initSpeech();
-    _initTts(); // Init TTS
+    _initTts(); 
   }
 
   void _initTts() async {
@@ -42,17 +43,21 @@ class _AssistantDebugScreenState extends State<AssistantDebugScreen> {
     try {
       _speechAvailable = await _speech.initialize(
         onStatus: (status) {
+          if (!mounted) return;
           setState(() {
             if (status == 'notListening') _isListening = false;
             if (status == 'listening') _isListening = true;
           });
           _log("Speech Status: $status");
         },
-        onError: (error) => _log("Speech Error: ${error.errorMsg}"),
+        onError: (error) {
+           if (!mounted) return;
+           _log("Speech Error: ${error.errorMsg}");
+        },
       );
-      setState(() {});
+      if (mounted) setState(() {});
     } catch (e) {
-      _log("Speech Init Error: $e");
+      if (mounted) _log("Speech Init Error: $e");
     }
   }
 
@@ -61,16 +66,13 @@ class _AssistantDebugScreenState extends State<AssistantDebugScreen> {
   }
   
   void _toggleBackgroundService(bool value) async {
-     // We can invoke the channel directly here for simplicity
      if (value) {
        const MethodChannel('com.example.smart_ass/assistant').invokeMethod('startService');
        _log("Starting Background Service...");
-     } else {
-       // Stop logic if we had it, but for now just start
-     }
+     } 
   }
 
-  void _processInput([String? input]) {
+  void _processInput([String? input]) async {
     final text = input ?? _controller.text;
     if (text.trim().isEmpty) return;
 
@@ -82,19 +84,20 @@ class _AssistantDebugScreenState extends State<AssistantDebugScreen> {
     });
 
     // Parse Intent
-    // Use the provider-aware engine now
     final intentEngine = IntentEngine(
        Provider.of<TodoProvider>(context, listen: false),
        Provider.of<TimetableProvider>(context, listen: false),
+       AndroidControlService(), 
     );
-    final result = intentEngine.process(text);
+    
+    final result = await intentEngine.process(text);
     
     // Echo Result & Response
     setState(() {
       if (result.parameters.containsKey('response')) {
          final responseText = result.parameters['response'];
          _logs.insert(0, "  🤖 $responseText");
-         _speak(responseText); // SPEAK!
+         _speak(responseText); 
       }
       _logs.insert(0, "  Intent: ${result.intent.name}");
     });
@@ -117,14 +120,8 @@ class _AssistantDebugScreenState extends State<AssistantDebugScreen> {
         _speech.listen(
           onResult: (val) {
              _controller.text = val.recognizedWords;
-             if (val.hasConfidenceRating && val.confidence > 0) {
-               // Optional: Show confidence 
-             }
-             // If final, process it
              if (val.finalResult) {
                 _processInput(val.recognizedWords);
-                // Optionally stop listening after one command?
-                // _speech.stop(); 
              }
           },
         );
@@ -135,6 +132,7 @@ class _AssistantDebugScreenState extends State<AssistantDebugScreen> {
   }
 
   void _log(String message) {
+    if (!mounted) return;
     setState(() {
       _logs.insert(0, "[System] $message");
     });

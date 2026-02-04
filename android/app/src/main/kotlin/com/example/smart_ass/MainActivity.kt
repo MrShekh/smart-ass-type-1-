@@ -36,6 +36,90 @@ class MainActivity: FlutterActivity() {
                     startService(serviceIntent)
                 }
                 result.success("Service Started")
+            } else if (call.method == "openApp") {
+                val packageName = call.argument<String>("packageName")
+                if (packageName != null) {
+                    val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
+                    if (launchIntent != null) {
+                        startActivity(launchIntent)
+                        result.success("App Launched")
+                    } else {
+                        result.error("APP_NOT_FOUND", "App not found: $packageName", null)
+                    }
+                } else {
+                    result.error("INVALID_ARG", "Package name is null", null)
+                }
+            } else if (call.method == "searchInApp") {
+                 val packageName = call.argument<String>("packageName")
+                 val query = call.argument<String>("query")
+                 if (packageName == "com.google.android.youtube") {
+                     val intent = Intent(Intent.ACTION_SEARCH)
+                     intent.setPackage("com.google.android.youtube")
+                     intent.putExtra("query", query)
+                     intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                     try {
+                         startActivity(intent)
+                         result.success("Search Initiated")
+                     } catch (e: Exception) {
+                         // Fallback to View Intent if Search Intent fails
+                         try {
+                              val webIntent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://www.youtube.com/results?search_query=$query"))
+                              startActivity(webIntent)
+                              result.success("Search Initiated via Web Fallback")
+                         } catch (e2: Exception) {
+                             result.error("SEARCH_FAILED", e.message, null)
+                         }
+                     }
+                 } else if (packageName == "com.spotify.music") {
+                      // Spotify Search Intent
+                      val intent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse("spotify:search:$query"))
+                      intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                      try {
+                          startActivity(intent)
+                           result.success("Spotify Search Initiated")
+                      } catch (e: Exception) {
+                          result.error("SEARCH_FAILED", e.message, null)
+                      }
+                 } else {
+                     result.notImplemented()
+                 }
+            } else if (call.method == "callPhone") {
+                val number = call.argument<String>("number")
+                if (number != null) {
+                    val intent = Intent(Intent.ACTION_CALL, android.net.Uri.parse("tel:$number"))
+                     if (checkSelfPermission(android.Manifest.permission.CALL_PHONE) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                         startActivity(intent)
+                         result.success("Call Initiated")
+                     } else {
+                         result.error("PERMISSION_DENIED", "Call permission not granted", null)
+                     }
+                }
+            } else if (call.method == "sendWhatsApp") {
+                val phone = call.argument<String>("phone")
+                val message = call.argument<String>("message") ?: ""
+                val isBusiness = call.argument<Boolean>("business") ?: false
+                val pkg = if (isBusiness) "com.whatsapp.w4b" else "com.whatsapp"
+                
+                try {
+                    val url = "https://api.whatsapp.com/send?phone=$phone&text=$message"
+                    val intent = Intent(Intent.ACTION_VIEW).apply {
+                        data = android.net.Uri.parse(url)
+                        setPackage(pkg)
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                    }
+                    startActivity(intent)
+                    result.success("WhatsApp Opened")
+                } catch (e: Exception) {
+                     // Fallback if specific package fails (maybe try the other one or generic?)
+                     result.error("WA_ERROR", "Could not open WhatsApp ($pkg). Is it installed?", e.message)
+                }
+            } else if (call.method == "openUrl") {
+                 val url = call.argument<String>("url")
+                 if (url != null) {
+                     val intent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))
+                     startActivity(intent)
+                     result.success("URL Opened")
+                 }
             } else {
                 result.notImplemented()
             }

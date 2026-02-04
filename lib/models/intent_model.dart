@@ -6,6 +6,11 @@ enum IntentType {
   markTodoDone,
   addReminder,
   todaySummary,
+  openApp,
+  searchApp,
+  callPhone,
+  webSearch,
+  sendMessage,
   unknown
 }
 

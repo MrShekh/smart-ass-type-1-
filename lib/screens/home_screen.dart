@@ -56,8 +56,8 @@ class TodoListScreen extends StatelessWidget {
         title: const Text("Smart Ass", style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
         actions: [
           IconButton(
-            icon: const Icon(Icons.terminal, color: Colors.white),
-            tooltip: 'Assistant Debug',
+            icon: const Icon(Icons.smart_toy, color: Colors.cyanAccent),
+            tooltip: 'AI Assistant',
             onPressed: () {
               Navigator.push(
                 context, 
